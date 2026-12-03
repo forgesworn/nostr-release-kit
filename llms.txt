@@ -2,6 +2,8 @@
 
 > Publish and verify Nostr kind 30063 release announcements for sideloaded Android apps, with pinned signer, hashes and signing-certificate checks.
 
+Needs: Rust (git dependency), Android and Java for the updater, Node.js for the publish script. Internet to Nostr relays and a blob host; a Nostr key to publish. No money.
+
 ## Documentation
 
 - [Release kit overview](https://github.com/forgesworn/nostr-release-kit/blob/main/README.md): Publisher and verifier roles.

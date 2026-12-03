@@ -5,6 +5,8 @@ for and install updates: of the app itself, and of sibling apps from a pinned
 catalog. The APK lives on a Blossom server; the signed event names it by SHA-256,
 size and signing certificate.
 
+**Needs:** Rust (git dependency), Android and Java for the updater, Node.js for the publish script. Internet to Nostr relays and a blob host; a Nostr key to publish. No money.
+
 There is no update server and no store. A release is one event signed by one key
 the app already trusts, and an APK anyone can mirror.
 

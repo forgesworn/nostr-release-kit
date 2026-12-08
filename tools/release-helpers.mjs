@@ -56,6 +56,9 @@ export function versionCodeOf(version) {
  *   release_pubkey        the release key the app pins, 64 hex                   (required for a real publish)
  *   key_file              the release secret key file (hex), "~/" allowed        \ one of the two
  *   key_file_env          name of an environment variable holding that path      / for key operations
+ *   signer_env            name of an environment variable holding a bunker://    \ OR (never both kinds)
+ *   signer_file           a file (mode 0600) holding a bunker:// URI, "~/" ok    / sign through NIP-46
+ *   signer_timeout_secs   how long to wait for approval on the signer (default 120)
  *   relays                release relays (default: three public ones)
  *   mirrors               Blossom servers (default: nostr.download)
  *   version_source        "flags" (default: --version and --version-code) or "semver" (code derived)
@@ -63,7 +66,7 @@ export function versionCodeOf(version) {
  */
 export function loadConfig(raw) {
 	if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('the config must be a JSON object');
-	const known = new Set(['channel', 'package', 'expected_cert_sha256', 'release_pubkey', 'key_file', 'key_file_env', 'relays', 'mirrors', 'version_source', 'blossom_note']);
+	const known = new Set(['channel', 'package', 'expected_cert_sha256', 'release_pubkey', 'key_file', 'key_file_env', 'relays', 'mirrors', 'version_source', 'blossom_note', 'signer_env', 'signer_file', 'signer_timeout_secs']);
 	for (const k of Object.keys(raw)) if (!known.has(k)) throw new Error(`unknown config field: ${k}`);
 	if (typeof raw.channel !== 'string' || !CHANNEL.test(raw.channel)) throw new Error('config.channel is required (letters, digits, . _ -, at most 64)');
 	if (typeof raw.package !== 'string' || !PACKAGE.test(raw.package)) throw new Error('config.package is required (an Android package name)');
@@ -81,9 +84,17 @@ export function loadConfig(raw) {
 		if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) throw new Error(`config.${name} must be a list of strings`);
 		return v;
 	};
-	for (const f of ['key_file', 'key_file_env', 'blossom_note']) {
+	for (const f of ['key_file', 'key_file_env', 'blossom_note', 'signer_env', 'signer_file']) {
 		if (raw[f] !== undefined && (typeof raw[f] !== 'string' || raw[f] === '')) throw new Error(`config.${f} must be a non-empty string`);
 	}
+	// Exactly one way to sign: a local key file or a bunker, never both.
+	const hasKey = raw.key_file !== undefined || raw.key_file_env !== undefined;
+	const hasBunker = raw.signer_env !== undefined || raw.signer_file !== undefined;
+	if (hasKey && hasBunker)
+		throw new Error('the config names both a key file (key_file / key_file_env) and a bunker (signer_env / signer_file); keep exactly one signer');
+	const timeout = raw.signer_timeout_secs ?? 120;
+	if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3600) throw new Error('config.signer_timeout_secs must be a whole number of seconds from 1 to 3600');
+	if (raw.signer_timeout_secs !== undefined && !hasBunker) throw new Error('config.signer_timeout_secs only applies with signer_env / signer_file');
 	return {
 		channel: raw.channel,
 		package: raw.package,
@@ -91,6 +102,11 @@ export function loadConfig(raw) {
 		releasePubkey: optHex('release_pubkey'),
 		keyFile: raw.key_file ?? null,
 		keyFileEnv: raw.key_file_env ?? null,
+		signerEnv: raw.signer_env ?? null,
+		signerFile: raw.signer_file ?? null,
+		signerTimeoutSecs: timeout,
+		/** 'bunker' (signer_env / signer_file), 'key' (key_file / key_file_env) or null (none named). */
+		signerSource: hasBunker ? 'bunker' : hasKey ? 'key' : null,
 		relays: list('relays', DEFAULT_RELEASE_RELAYS),
 		mirrors: list('mirrors', DEFAULT_BLOSSOM_MIRRORS),
 		versionSource,
@@ -565,4 +581,25 @@ export function readSecretKeyFile(keyFile) {
 	const hex = readFileSync(keyFile, 'utf8').trim();
 	if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error(`${keyFile} is not a 64-hex secret`);
 	return Uint8Array.from(Buffer.from(hex, 'hex'));
+}
+
+/**
+ * Check an event a signer returned against the template it was asked to sign: its id
+ * and signature verify (`verify`, nostr-tools' verifyEvent), it is signed by
+ * `pubkey`, and kind, created_at, tags and content are exactly the template's. A
+ * signer may not change a byte of what is announced. Throws, naming the first
+ * difference; returns the event.
+ */
+export function checkSignedEvent(event, template, pubkey, verify) {
+	if (typeof event !== 'object' || event === null || Array.isArray(event)) throw new Error('the signer returned no event');
+	if (event.pubkey !== pubkey) throw new Error(`the signed event is from ${String(event.pubkey).slice(0, 64)}, not the release key ${pubkey}; refusing to publish it`);
+	for (const f of ['kind', 'created_at', 'content']) {
+		if (event[f] !== template[f]) throw new Error(`the signer changed the event's ${f}; refusing to publish it`);
+	}
+	if (JSON.stringify(event.tags) !== JSON.stringify(template.tags)) throw new Error("the signer changed the event's tags; refusing to publish it");
+	const extra = Object.keys(event).filter((k) => !['id', 'pubkey', 'created_at', 'kind', 'tags', 'content', 'sig'].includes(k));
+	if (extra.length) throw new Error(`the signed event has unexpected fields (${extra.join(', ').slice(0, 80)}); refusing to publish it`);
+	if (!/^[0-9a-f]{64}$/.test(event.id ?? '') || !/^[0-9a-f]{128}$/.test(event.sig ?? '') || !verify(event))
+		throw new Error('the signed event does not verify (bad id or signature); refusing to publish it');
+	return event;
 }

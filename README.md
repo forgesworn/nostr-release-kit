@@ -283,6 +283,93 @@ publish before anything is signed. It needs
 `aapt2` and `apksigner` from the Android build-tools (`ANDROID_HOME`).
 `--dry-run` signs with a throwaway key and uploads nothing.
 
+#### Signing with a bunker (NIP-46, e.g. Heartwood)
+
+The release key can live on a remote signer instead of in a key file, so it is never
+on the publishing machine. Name a bunker in place of `key_file_env` / `key_file` (a
+config with both kinds is refused):
+
+```json
+{
+  "channel": "exampleapp-android-apk",
+  "package": "org.example.app",
+  "expected_cert_sha256": "<64 hex>",
+  "release_pubkey": "<64 hex: the key the signer holds>",
+  "signer_env": "SIGN_WITH",
+  "signer_file": "~/.exampleapp-release/bunker.uri",
+  "signer_timeout_secs": 120
+}
+```
+
+`signer_env` names an environment variable holding a
+`bunker://<signer-pubkey>?relay=wss://…&secret=…` URI (`SIGN_WITH` is the variable
+Zapstore's `zsp` reads, so one setting serves both); when it is unset or empty the
+URI is read from `signer_file`, which must be mode 0600 or stricter. Only a bunker URI
+is accepted there, never a secret key. `signer_timeout_secs` (default 120, at most
+3600) is how long to wait for a person to approve.
+
+```sh
+node publish-release.mjs --config ../release.json --check-signer   # pubkey + whether it is release_pubkey; signs nothing
+node publish-release.mjs --config ../release.json app.apk --version 0.2.0 --version-code 2000
+```
+
+What happens:
+
+* **Pin check first.** The publisher pings the signer, then asks `get_public_key` and
+  refuses unless it equals `release_pubkey`, before anything is uploaded or signed.
+* **One signature per publish.** After every check has passed and the mirrors are
+  verified it asks for one `sign_event` (kind 30063), printing `APPROVE ON YOUR SIGNER`
+  and a reminder every 30 s, and sends that one signed event to every relay. The
+  returned event must be exactly the one asked for (kind, time, tags, content), signed
+  by `release_pubkey`, with a valid id and signature. Blossom upload authorizations
+  are signed with a throwaway key (a mirror serves a blob by its hash, whoever
+  uploaded it), so the signer is never asked for anything else.
+* **Failures say which.** *Unreachable*: no bunker relay took the request, or nothing
+  answered a ping within 30 s (a NIP-04-only signer also stays silent: the client
+  speaks NIP-44). *Refused*: the signer replied with an error (`user denied`,
+  `unauthorised`). *Timed out*: it was reachable but nobody approved in time (the
+  signer's own `timeout` reply counts here). A signer that says it is busy with
+  another approval is asked again every 5 s until the deadline.
+* **The pairing is kept.** The NIP-46 client key is made on the first run and kept,
+  mode 0600, in `$XDG_CONFIG_HOME/nostr-release-kit/nip46-clients/<signer-pubkey>.json`
+  (`~/.config` when unset). The connect secret is sent on that first run only and
+  never stored. Later runs reuse the client key, so a signer with per-client
+  permissions does not ask to pair a new client every time. To pair again, delete that
+  file and use a URI with a valid connect secret.
+* `--dry-run` never reads the URI or contacts the signer: it signs with a throwaway key.
+
+Permissions: the publisher's client needs exactly `get_public_key` and
+`sign_event` for kind 30063. It asks for that set in `connect`
+(`get_public_key,sign_event:30063`), for signers that honour requested permissions.
+
+**Heartwood setup.** Heartwood ignores requested permissions: what a client may do
+is the policy of the connection slot it pairs with, set on the device. So:
+
+1. Make the release key a Heartwood master identity. `release_pubkey` and the
+   app's pin are its public key; `--check-signer` prints it.
+2. In Sapwood, create a connection slot for the publisher that allows the methods
+   `get_public_key` and `sign_event` and the kind `30063`, nothing else. Leave
+   auto-approve off: then every release needs a 2 s hold on the device, and a
+   stolen client key alone cannot sign one.
+3. Use that slot's `bunker://<master-pubkey>?relay=<signer's home relay>&secret=…`
+   string as the URI. The relay must be one the bridge listens on (there is no
+   relay discovery). The bridge's own `--bunker-uri` string carries no secret and
+   pairs no slot, so the signer would refuse to sign (`unauthorised`).
+4. Run `--check-signer` once on the publishing machine to pair it and check the pin.
+   A slot keeps at most 8 client keys; another machine, or a deleted client-key file,
+   is a new client and needs Heartwood's ADD DEVICE hold.
+
+Heartwood gives up on an approval after 30 s and replies `timeout`; keep
+`signer_timeout_secs` at 60 or more, and 90 or more when a guardian (away) approval
+may answer.
+
+Security notes: the URI's secret, the full URI and the client key are never printed or
+logged, and are scrubbed from error messages; `--check-signer` and the publish print
+only the signer's public key. Keep the URI in the environment or a 0600 file, never in
+the config or the repository. The client key file lets this machine ask for
+signatures, so treat it as a credential. It cannot sign anything itself: with
+auto-approve off, every signature still needs a hold on the device.
+
 ## Tests
 
 ```sh

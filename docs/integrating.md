@@ -306,6 +306,9 @@ the app is in one JSON file you keep in your repository. An unknown field is an 
 | `release_pubkey` | real publish | The public half of the release key (64 lowercase hex): the one the app pins. The publisher refuses to sign with any other key, and reads the channel's current release with it. |
 | `key_file_env` | one of the two | Name of an environment variable holding the path to the key file. Wins over `key_file` when that variable is set. |
 | `key_file` | one of the two | Path to the key file (`~/` is the home directory), used when `key_file_env` is not set. |
+| `signer_env` | or a bunker | Name of an environment variable holding a `bunker://` URI (e.g. `SIGN_WITH`, as Zapstore's `zsp` reads). Wins over `signer_file` when set. The release key then stays on the remote signer. A config naming both a key file and a bunker is refused. |
+| `signer_file` | or a bunker | Path to a file (mode 0600 or stricter) holding the `bunker://` URI. |
+| `signer_timeout_secs` | no | With a bunker: how long to wait for approval on the signer, 1 to 3600. Default 120. |
 | `relays` | no | Relays the event is published to and the current release is read from. Default: the three above. Add more per run with `--relay` or `RELEASE_KIT_RELAYS`. |
 | `mirrors` | no | Blossom servers the APK is uploaded to. Default: `https://nostr.download`. At least one must serve the bytes back at the canonical address. Add more per run with `--mirror`. |
 | `version_source` | no | `"flags"` (default): pass `--version-code` as well as `--version`. `"semver"`: the versionCode is derived from `--version` as `major * 1e6 + minor * 1e3 + patch`. Either way it must equal the APK's own versionCode. |
@@ -325,6 +328,11 @@ node publish-release.mjs --config ../release.json app.apk --version 0.2.0 --vers
 publisher refuses a file that group or others can read, and `--init-key` creates it that
 way. Keep it outside the repository, back it up, and never print it. `--dry-run` signs
 with a throwaway key and uploads nothing.
+
+**With a bunker** (a NIP-46 remote signer such as Heartwood) there is no key file and
+no `--init-key`: run `--check-signer` to see the signer's public key (pin it) and to
+pair this machine once. The README's "Signing with a bunker" section covers the
+permissions to grant, Heartwood's slot setup, and what each failure means.
 
 Before it signs anything the publisher checks the key, the APK's package, versionCode
 and versionName, that the APK is not debuggable and has one signer, the signing

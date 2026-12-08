@@ -18,7 +18,7 @@ No CI workflow exists. The README documents no separate lint or typecheck comman
 ```
 src/        lib.rs, release.rs (parse and judge), catalog.rs, config.rs, updater.rs, fetch.rs, installer.rs, android.rs (feature), testing.rs (feature)
 android/    java/ (Updater, ApkCheck, RedirectRule, UpdateReceiver), test/, README.md
-tools/      publish-release.mjs, release-helpers.mjs and its test, package.json
+tools/      publish-release.mjs, release-helpers.mjs, bunker-signer.mjs (NIP-46 signing) and their tests, fake-bunker.mjs (test support), package.json
 vectors/    Shared vectors read by Rust, Java and Node tests
 docs/       integrating.md
 ```
@@ -40,6 +40,7 @@ docs/       integrating.md
 | `src/catalog.rs` | Sibling-app catalog trust rules |
 | `android/java/dev/forgesworn/release/ApkCheck.java`, `RedirectRule.java` | Package, certificate and redirect checks |
 | `tools/publish-release.mjs` | Upload, mirror verification, sign and announce |
+| `tools/bunker-signer.mjs` | NIP-46 (bunker) client: release key stays on a remote signer such as Heartwood |
 | `vectors/*` | Shared vectors (APK checks, URLs, version codes, publisher event) |
 | `docs/integrating.md` | Integration guide |
 

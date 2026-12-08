@@ -25,7 +25,7 @@ import { SOFTWARE_RELEASE_KIND } from './release-helpers.mjs';
 /**
  * The permissions the publisher's NIP-46 client needs, and all it asks for: read the
  * signer's public key (the pin check) and sign release announcements (kind 30063).
- * Blossom upload authorizations are NOT signed by the bunker (see publish-release.mjs).
+ * Blossom upload authorisations are NOT signed by the bunker (see publish-release.mjs).
  */
 export const PUBLISHER_PERMS = ['get_public_key', `sign_event:${SOFTWARE_RELEASE_KIND}`];
 /** The name the publisher gives itself in `connect` (a signer may label the pairing with it). */

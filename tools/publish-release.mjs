@@ -36,7 +36,7 @@
 // touches this machine: the bunker's get_public_key must equal release_pubkey before
 // anything is uploaded, and the ONE signature of a publish (the kind-30063 event) is
 // asked for after every check has passed and the mirrors are verified; that same
-// signed event goes to every relay. Blossom upload authorizations are then signed
+// signed event goes to every relay. Blossom upload authorisations are then signed
 // with a throwaway key (a mirror serves the blob by its hash, whoever uploaded it), so
 // the signer is only ever asked for one kind-30063 signature. See bunker-signer.mjs.
 //
@@ -261,7 +261,7 @@ function badgingOf(apkPath) {
  * The release signer named by the config: `{ kind, pubkey, uploadKey, sign(template, describe), close() }`.
  * A key file signs locally; a bunker signs remotely after a ping, a first-run connect
  * and get_public_key. The caller pins `pubkey`. `uploadKey` signs Blossom upload
- * authorizations: the release key itself for a key file (as before), a throwaway
+ * authorisations: the release key itself for a key file (as before), a throwaway
  * key for a bunker, so the signer is asked for nothing but the release event.
  */
 async function openReleaseSigner(cfg) {

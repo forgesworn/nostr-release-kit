@@ -321,7 +321,7 @@ What happens:
   verified it asks for one `sign_event` (kind 30063), printing `APPROVE ON YOUR SIGNER`
   and a reminder every 30 s, and sends that one signed event to every relay. The
   returned event must be exactly the one asked for (kind, time, tags, content), signed
-  by `release_pubkey`, with a valid id and signature. Blossom upload authorizations
+  by `release_pubkey`, with a valid id and signature. Blossom upload authorisations
   are signed with a throwaway key (a mirror serves a blob by its hash, whoever
   uploaded it), so the signer is never asked for anything else.
 * **Failures say which.** *Unreachable*: no bunker relay took the request, or nothing

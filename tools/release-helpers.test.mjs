@@ -611,16 +611,71 @@ test('the publisher turns RedirectRefused into a refusal to publish (source chec
 
 const DIGEST = '1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809';
 
+// `apksigner verify --print-certs` on a one-signer APK, as each version prints it (the
+// certificate and its digests are stand-ins). Build-tools 37 changed the label.
+const OTHER = 'b'.repeat(64);
+const certLines = (label, digest = DIGEST, dn = 'CN=Example, O=Example, C=GB') =>
+  `${label} certificate DN: ${dn}\n` +
+  `${label} certificate SHA-256 digest: ${digest}\n` +
+  `${label} certificate SHA-1 digest: 04fd56f25e52ace3239cb3a7ba137848c10cf447\n` +
+  `${label} certificate MD5 digest: 21b9be078acdd20cf5a31707cbd7a68d\n`;
+const APKSIGNER_35 = certLines('Signer #1');
+const APKSIGNER_37 = certLines('V3.0 Signer:');
+
 test('apksigner output with one signer gives its digest; several signers are refused', () => {
-  const one = `Signer #1 certificate DN: CN=Example\nSigner #1 certificate SHA-256 digest: ${DIGEST.toUpperCase()}\nSigner #1 certificate SHA-1 digest: aa\n`;
-  assert.equal(singleSignerCertSha256(one), DIGEST);
-  const two = `${one}Signer #2 certificate DN: CN=Other\nSigner #2 certificate SHA-256 digest: ${'b'.repeat(64)}\n`;
-  assert.throws(() => singleSignerCertSha256(two), /2 signers.*exactly one/);
+  assert.equal(singleSignerCertSha256(APKSIGNER_35), DIGEST);
+  assert.equal(singleSignerCertSha256(certLines('Signer #1', DIGEST.toUpperCase())), DIGEST);
+  const two = `${APKSIGNER_35}${certLines('Signer #2', OTHER, 'CN=Other')}`;
+  assert.throws(() => singleSignerCertSha256(two), /2 signers.*Signer #1, Signer #2.*exactly one/);
   // A lone "Signer #2" (numbering that does not start at 1) is not a single signer either.
   assert.throws(() => singleSignerCertSha256(`Signer #2 certificate SHA-256 digest: ${DIGEST}\n`), /exactly one/);
   assert.throws(() => singleSignerCertSha256('nothing useful'), /could not parse/);
   // The publisher uses it for the announced cert (source check).
   assert.match(readFileSync(PUBLISHER, 'utf8'), /return singleSignerCertSha256\(out\)/);
+});
+
+test('apksigner from build-tools 37 ("V3.0 Signer:") gives the same digest as the older "Signer #1"', () => {
+  assert.equal(singleSignerCertSha256(APKSIGNER_37), DIGEST);
+  assert.equal(singleSignerCertSha256(APKSIGNER_37), singleSignerCertSha256(APKSIGNER_35));
+  assert.equal(singleSignerCertSha256(certLines('V3.0 Signer:', DIGEST.toUpperCase())), DIGEST);
+  // The prefix names the newest scheme that verified; a v2-only or v1-only APK is still one signer.
+  assert.equal(singleSignerCertSha256(certLines('V2 Signer:')), DIGEST);
+  assert.equal(singleSignerCertSha256(certLines('V1 Signer:')), DIGEST);
+  assert.equal(singleSignerCertSha256(APKSIGNER_37.replaceAll('\n', '\r\n')), DIGEST);
+});
+
+test('build-tools 37 output with several signers, a rotated key or a hybrid signature is refused', () => {
+  // Several signers are numbered, as before, with the scheme in front and a colon behind.
+  const two = `${certLines('V2 Signer #1:')}${certLines('V2 Signer #2:', OTHER, 'CN=Other')}`;
+  assert.throws(() => singleSignerCertSha256(two), /2 signers.*V2 Signer #1, V2 Signer #2.*exactly one/);
+  assert.throws(() => singleSignerCertSha256(certLines('V2 Signer #2:')), /exactly one/);
+  // A rotated key: the new certificate (v3.1) and the original (v3.0) are both listed.
+  const rotated =
+    certLines('V3.1 Signer: (minSdkVersion=33, maxSdkVersion=2147483647)', OTHER) +
+    certLines('V3.0 Signer: (minSdkVersion=24, maxSdkVersion=32)');
+  assert.throws(() => singleSignerCertSha256(rotated), /does not accept.*V3\.1 Signer.*exactly one/);
+  // The same from build-tools up to 36.
+  const rotatedOld =
+    certLines('Signer (minSdkVersion=33, maxSdkVersion=2147483647)', OTHER) +
+    certLines('Signer (minSdkVersion=24, maxSdkVersion=32)');
+  assert.throws(() => singleSignerCertSha256(rotatedOld), /does not accept.*exactly one/);
+  // A hybrid (v3.2) signature lists its two certificates and then a plain "V3.0 Signer:" line:
+  // that last line alone must not pass for a single signer.
+  const hybrid =
+    certLines('V3.2 Hybrid Classical Signer: (minSdkVersion=37, maxSdkVersion=2147483647)') +
+    certLines('V3.2 Hybrid PQC Signer: (minSdkVersion=37, maxSdkVersion=2147483647)', OTHER) +
+    APKSIGNER_37;
+  assert.throws(() => singleSignerCertSha256(hybrid), /does not accept.*V3\.2 Hybrid.*exactly one/);
+  assert.throws(() => singleSignerCertSha256(`${APKSIGNER_37}${certLines('V3.2 Hybrid PQC Signer: (minSdkVersion=37, maxSdkVersion=2147483647)', OTHER)}`), /does not accept/);
+  // A label nobody has seen yet is refused, not skipped; so is a digest that is not 64 hex.
+  assert.throws(() => singleSignerCertSha256(`${APKSIGNER_37}${certLines('V5 Signer:', OTHER)}`), /does not accept.*V5 Signer/);
+  assert.throws(() => singleSignerCertSha256(`${APKSIGNER_37}V3.0 Signer #2: certificate SHA-256 digest: abc123\n`), /could not parse/);
+});
+
+test('the source stamp certificate is not an APK signer, in either format', () => {
+  assert.equal(singleSignerCertSha256(`${APKSIGNER_35}${certLines('Source Stamp Signer', OTHER)}`), DIGEST);
+  assert.equal(singleSignerCertSha256(`${APKSIGNER_37}${certLines('Source Stamp Signer:', OTHER)}`), DIGEST);
+  assert.throws(() => singleSignerCertSha256(certLines('Source Stamp Signer:', OTHER)), /could not parse/);
 });
 
 test('a release key file readable by group or others is refused; 0600 is read', { skip: process.platform === 'win32' }, () => {

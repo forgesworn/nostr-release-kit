@@ -553,16 +553,47 @@ export async function verifyMirror(server, sha256, { fetchFn = fetch, log = () =
  * The signing certificate digest out of `apksigner verify --print-certs` output. An APK
  * with more than one signer is refused (a device refuses it too: one signer, one pin), so
  * the announced cert is never one of several. Returns the lowercase hex digest.
+ *
+ * apksigner labels the signer differently by version, and both are read:
+ *   build-tools up to 36:  `Signer #1 certificate SHA-256 digest: <hex>`
+ *   build-tools 37:        `V3.0 Signer: certificate SHA-256 digest: <hex>` (also `V2 ` or
+ *                          `V1 `, after the newest scheme that verified), and
+ *                          `V2 Signer #1: ...`, `V2 Signer #2: ...` when there are several.
+ * Every other certificate line is refused rather than skipped: a rotated key (`V3.1 Signer:
+ * (minSdkVersion=...)`, or `Signer (minSdkVersion=...)` from older tools) and a hybrid
+ * signature (`V3.2 Hybrid ... Signer:`) each mean more than one certificate, and a label
+ * this does not know must not be passed over. The source stamp is not an APK signer and is
+ * left out.
  */
 export function singleSignerCertSha256(apksignerOutput) {
-	const found = [...String(apksignerOutput).matchAll(/Signer #(\d+) certificate SHA-256 digest:\s*([0-9a-fA-F]{64})/g)];
-	if (found.length === 0)
-		throw new Error(`could not parse a SHA-256 cert digest from apksigner output:\n${String(apksignerOutput).slice(0, 400)}`);
-	if (found.length > 1 || found.some((m) => m[1] !== '1'))
+	const text = String(apksignerOutput);
+	const signers = [];
+	for (const line of text.split(/\r?\n/)) {
+		const m = /^\s*(.*?)\s+certificate SHA-256 digest:\s*(.*?)\s*$/.exec(line);
+		if (!m) continue;
+		const [, label, digest] = m;
+		if (/^Source Stamp Signer:?$/.test(label)) continue;
+		const known = /^Signer #(\d+)$/.exec(label) ?? /^(?:(?:V1|V2|V3\.0) )?Signer(?: #(\d+))?:$/.exec(label);
+		if (!known)
+			throw new Error(
+				`apksigner lists a signer this publisher does not accept ("${label.slice(0, 80)}"): a rotated or hybrid signature carries more than one certificate, and a release must have exactly one signer, so it is refused`
+			);
+		if (!/^[0-9a-fA-F]{64}$/.test(digest))
+			throw new Error(`could not parse a SHA-256 cert digest from apksigner output:\n${text.slice(0, 400)}`);
+		signers.push({ label, number: known[1] ?? null, digest: digest.toLowerCase() });
+	}
+	if (signers.length === 0)
+		throw new Error(`could not parse a SHA-256 cert digest from apksigner output:\n${text.slice(0, 400)}`);
+	if (signers.length > 1)
 		throw new Error(
-			`the APK has ${found.length} signers (apksigner lists Signer #${found.map((m) => m[1]).join(', #')}); a release must have exactly one, so it is refused`
+			`the APK has ${signers.length} signers (apksigner lists ${signers.map((s) => s.label.replace(/:$/, '')).join(', ')}); a release must have exactly one, so it is refused`
 		);
-	return found[0][2].toLowerCase();
+	// One line, but numbered other than 1: not a first and only signer.
+	if (signers[0].number !== null && signers[0].number !== '1')
+		throw new Error(
+			`apksigner lists only ${signers[0].label.replace(/:$/, '')}, not a first signer; a release must have exactly one, so it is refused`
+		);
+	return signers[0].digest;
 }
 
 /**
